@@ -5,7 +5,7 @@ use reqwest::{Method, RequestBuilder, Response};
 
 use crate::{Authenticator, Error};
 
-const USER_AGENT: &str = concat!("SDKgen/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = "SDKgen";
 
 /// HTTP client which adds the authentication information to every request
 #[derive(Clone)]
@@ -16,8 +16,17 @@ pub struct HttpClient {
 
 impl HttpClient {
     pub fn new(authenticator: Authenticator) -> Result<Self, Error> {
+        Self::with_version(authenticator, None)
+    }
+
+    pub fn with_version(authenticator: Authenticator, version: Option<&str>) -> Result<Self, Error> {
+        let user_agent = match version {
+            Some(version) if !version.is_empty() => format!("{USER_AGENT}/{version}"),
+            _ => USER_AGENT.to_string(),
+        };
+
         Ok(Self {
-            client: reqwest::Client::builder().user_agent(USER_AGENT).build()?,
+            client: reqwest::Client::builder().user_agent(user_agent).build()?,
             authenticator: Arc::new(authenticator),
         })
     }
