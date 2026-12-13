@@ -61,6 +61,7 @@ impl Authenticator {
                 query.append_pair("redirect_uri", redirect_url);
             }
 
+            let scopes = if scopes.is_empty() { &oauth2.scopes } else { scopes };
             if !scopes.is_empty() {
                 query.append_pair("scope", &scopes.join(" "));
             }
@@ -77,7 +78,17 @@ impl Authenticator {
     pub async fn fetch_access_token_by_code(&self, code: &str) -> Result<AccessToken, Error> {
         let params = [("grant_type", "authorization_code"), ("code", code)];
 
-        self.request_token(&reqwest::Client::new(), self.oauth2()?, &params).await
+        self.request_token(&reqwest::Client::new(), self.oauth2()?, &params, None).await
+    }
+
+    /// Obtains an access token through the client credentials grant
+    pub async fn fetch_access_token_by_client_credentials(&self) -> Result<AccessToken, Error> {
+        self.client_credentials(&reqwest::Client::new(), self.oauth2()?).await
+    }
+
+    /// Obtains a new access token through a refresh token
+    pub async fn fetch_access_token_by_refresh(&self, refresh_token: &str) -> Result<AccessToken, Error> {
+        self.refresh(&reqwest::Client::new(), self.oauth2()?, refresh_token).await
     }
 
     fn oauth2(&self) -> Result<&OAuth2, Error> {
@@ -89,27 +100,37 @@ impl Authenticator {
 
     async fn access_token(&self, client: &reqwest::Client, oauth2: &OAuth2) -> Result<String, Error> {
         if let Some(token) = oauth2.token_store.get() {
-            if token.expires_in > now() + EXPIRE_THRESHOLD {
+            // a token without lifetime does not expire
+            if token.expires_in == 0 || token.expires_in > now() + EXPIRE_THRESHOLD {
                 return Ok(token.access_token);
             }
 
             if let Some(refresh_token) = token.refresh_token.as_deref() {
-                let params = [("grant_type", "refresh_token"), ("refresh_token", refresh_token)];
-
-                return Ok(self.request_token(client, oauth2, &params).await?.access_token);
+                return Ok(self.refresh(client, oauth2, refresh_token).await?.access_token);
             }
         }
 
+        Ok(self.client_credentials(client, oauth2).await?.access_token)
+    }
+
+    async fn refresh(&self, client: &reqwest::Client, oauth2: &OAuth2, refresh_token: &str) -> Result<AccessToken, Error> {
+        let params = [("grant_type", "refresh_token"), ("refresh_token", refresh_token)];
+
+        // the server may not issue a new refresh token, in this case we keep the current one
+        self.request_token(client, oauth2, &params, Some(refresh_token)).await
+    }
+
+    async fn client_credentials(&self, client: &reqwest::Client, oauth2: &OAuth2) -> Result<AccessToken, Error> {
         let scope = oauth2.scopes.join(" ");
         let mut params = vec![("grant_type", "client_credentials")];
         if !scope.is_empty() {
             params.push(("scope", scope.as_str()));
         }
 
-        Ok(self.request_token(client, oauth2, &params).await?.access_token)
+        self.request_token(client, oauth2, &params, None).await
     }
 
-    async fn request_token(&self, client: &reqwest::Client, oauth2: &OAuth2, params: &[(&str, &str)]) -> Result<AccessToken, Error> {
+    async fn request_token(&self, client: &reqwest::Client, oauth2: &OAuth2, params: &[(&str, &str)], current_refresh_token: Option<&str>) -> Result<AccessToken, Error> {
         let response = client
             .post(&oauth2.token_url)
             .basic_auth(&oauth2.client_id, Some(&oauth2.client_secret))
@@ -126,8 +147,12 @@ impl Authenticator {
         let mut token: AccessToken = response.json().await?;
 
         // a small value represents the duration in seconds, otherwise it is already a timestamp
-        if token.expires_in < 529_196_400 {
+        if token.expires_in > 0 && token.expires_in < 529_196_400 {
             token.expires_in += now();
+        }
+
+        if token.refresh_token.is_none() {
+            token.refresh_token = current_refresh_token.map(String::from);
         }
 
         oauth2.token_store.persist(&token)?;
