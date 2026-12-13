@@ -7,6 +7,7 @@ use crate::Error;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AccessToken {
+    #[serde(default)]
     pub token_type: String,
     pub access_token: String,
     /// Expiration as unix timestamp
