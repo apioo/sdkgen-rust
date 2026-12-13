@@ -7,8 +7,12 @@ pub struct ClientAbstract {
 
 impl ClientAbstract {
     pub fn new(base_url: &str, credentials: Credentials) -> Result<Self, Error> {
+        Self::with_version(base_url, credentials, None)
+    }
+
+    pub fn with_version(base_url: &str, credentials: Credentials, version: Option<&str>) -> Result<Self, Error> {
         Ok(Self {
-            http_client: HttpClient::new(Authenticator::new(credentials))?,
+            http_client: HttpClient::with_version(Authenticator::new(credentials), version)?,
             parser: Parser::new(base_url),
         })
     }
