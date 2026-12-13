@@ -47,7 +47,6 @@ impl Parser {
                         }
                     }
                 }
-                Value::String(string) if string.is_empty() => {}
                 _ => result.push((name.to_string(), to_string(value))),
             }
         }
@@ -97,7 +96,12 @@ fn to_string(value: &Value) -> String {
     match value {
         Value::String(string) => string.clone(),
         Value::Bool(bool) => if *bool { "1" } else { "0" }.to_string(),
-        Value::Number(number) => number.to_string(),
+        Value::Number(number) => match number.as_f64() {
+            // whole floats are written without a fraction i.e. "13" instead of "13.0"
+            Some(float) if number.is_f64() => float.to_string(),
+            _ => number.to_string(),
+        },
+        Value::Array(entries) => entries.iter().map(to_string).collect::<Vec<_>>().join(","),
         _ => String::new(),
     }
 }
